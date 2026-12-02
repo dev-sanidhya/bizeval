@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BizEval - judge AI agent conversations on business outcomes</title>
+<meta name="description" content="Paste agent conversations. BizEval scores each on customer emotion, resolution, loops, repeated answers and escalation requests, the business layer of agent quality.">
+<style>
+  :root { --bg:#0e1116; --panel:#161b22; --line:#262d38; --text:#e8ecf3; --muted:#98a2b3; --acc:#4c7dff; --hi:#ff6b6b; --med:#f5a524; --low:#6ea8fe; --ok:#3ddc97; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif; line-height:1.5; }
+  .wrap { max-width:1120px; margin:0 auto; padding:28px 20px 60px; }
+  h1 { font-size:28px; margin:0 0 6px; letter-spacing:-0.01em; }
+  .sub { color:var(--muted); margin:0 0 22px; max-width:780px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; align-items:start; }
+  @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:18px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); margin:0 0 10px; font-weight:500; }
+  label { display:block; font-size:12px; color:var(--muted); margin:12px 0 4px; text-transform:uppercase; letter-spacing:.06em; }
+  label:first-of-type { margin-top:0; }
+  textarea { width:100%; min-height:210px; background:#0b0e13; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:12px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; resize:vertical; white-space:pre; }
+  .btns { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  button { background:var(--acc); color:#fff; border:0; border-radius:8px; padding:9px 14px; font:inherit; font-size:14px; cursor:pointer; }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--text); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; margin-bottom:12px; }
+  .stat { background:#0b0e13; border:1px solid var(--line); border-radius:8px; padding:10px; }
+  .stat b { display:block; font-size:19px; font-weight:600; }
+  .stat span { color:var(--muted); font-size:12px; }
+  .item { border:1px solid var(--line); border-left:3px solid var(--line); border-radius:8px; padding:9px 12px; margin-bottom:8px; font-size:14px; }
+  .item.high { border-left-color:var(--hi); } .item.medium { border-left-color:var(--med); } .item.low { border-left-color:var(--low); } .item.ok { border-left-color:var(--ok); }
+  .item .t { font-weight:600; } .item .d { color:var(--muted); font-size:13px; margin-top:2px; white-space:pre-wrap; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-bottom:12px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  pre { background:#0b0e13; border:1px solid var(--line); border-radius:8px; padding:12px; font:12.5px/1.55 ui-monospace,Menlo,Consolas,monospace; overflow:auto; margin:0 0 10px; white-space:pre-wrap; max-height:340px; }
+  .err { color:#ff8a8a; font-size:13px; margin-top:8px; min-height:18px; }
+  .note { color:var(--muted); font-size:12.5px; margin:10px 0 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>BizEval</h1>
+  <p class="sub">An agent can call every tool correctly and still fail the customer. BizEval reads conversation transcripts and judges the business layer: how the customer&#x27;s mood moved from the first message to the last, whether the problem looks resolved, whether the agent looped or repeated itself, and whether the customer asked for a human and did not get one. Runs in your browser.</p>
+  <div class="grid">
+    <div class="panel">
+      <h2>Input</h2>
+      <div id="inputs"></div>
+      <div class="err" id="err"></div>
+      <div class="btns"><button id="b-run">Evaluate</button><button id="b-sample" class="ghost">Load sample</button><button id="b-clear" class="ghost">Clear</button><button id="b-copy" class="ghost">Copy result</button></div>
+      <p class="note">Rule-based and transparent: an emotion lexicon, repeat detection and a few outcome rules. Use it to find conversations to review, not to replace review.</p>
+    </div>
+    <div class="panel"><h2>Result</h2><div id="out"></div></div>
+  </div>
+</div>
+<script>
+// CORE START
+var NEG = ['angry', 'terrible', 'useless', 'ridiculous', 'worst', 'awful', 'furious', 'unacceptable', 'frustrated', 'cancel', 'refund', 'still', 'again', 'not working', 'waste', 'disappointed', 'stupid', 'never'];
+var POS = ['thanks', 'thank you', 'great', 'perfect', 'helpful', 'resolved', 'works', 'awesome', 'love', 'appreciate', 'solved', 'brilliant'];
+var HUMAN = ['human', 'person', 'manager', 'supervisor', 'real agent', 'speak to someone', 'talk to someone'];
+function words(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9\s']/g, ' ').split(/\s+/).filter(Boolean); }
+function emotion(text) {
+  var t = ' ' + String(text || '').toLowerCase() + ' ', s = 0;
+  NEG.forEach(function (w) { if (t.indexOf(w) > -1) s--; });
+  POS.forEach(function (w) { if (t.indexOf(w) > -1) s++; });
+  if (/!{2,}/.test(text) || /\b[A-Z]{4,}\b/.test(String(text || ''))) s--;
+  return s;
+}
+function jaccard(a, b) { var x = {}, y = {}; words(a).forEach(function (w) { x[w] = 1; }); words(b).forEach(function (w) { y[w] = 1; }); var i = 0, u = Object.keys(x).length; Object.keys(y).forEach(function (w) { if (x[w]) i++; else u++; }); return u ? i / u : 0; }
+function judge(c) {
+  var cust = c.turns.filter(function (t) { return t.role === 'customer'; }), agent = c.turns.filter(function (t) { return t.role === 'agent'; });
+  var first = cust.length ? emotion(cust[0].text) : 0, last = cust.length ? emotion(cust[cust.length - 1].text) : 0;
+  var repeats = 0; for (var i = 1; i < agent.length; i++) if (jaccard(agent[i].text, agent[i - 1].text) >= 0.8) repeats++;
+  var askedHuman = cust.some(function (t) { return HUMAN.some(function (h) { return t.text.toLowerCase().indexOf(h) > -1; }); });
+  var handed = agent.some(function (t) { return /transfer|hand(ing)? (you )?over|connect(ing)? you|escalat/i.test(t.text); });
+  var resolved = cust.length > 0 && last > 0 && !(askedHuman && !handed);
+  var flags = [];
+  if (last < first) flags.push('Mood got worse (' + first + ' to ' + last + ').');
+  if (last <= -2) flags.push('Customer ended angry.');
+  if (repeats >= 1) flags.push('Agent repeated itself ' + repeats + ' time' + (repeats > 1 ? 's' : '') + '.');
+  if (askedHuman && !handed) flags.push('Customer asked for a person and was not handed over.');
+  if (!resolved) flags.push('Does not look resolved.');
+  return { id: c.id, first: first, last: last, repeats: repeats, askedHuman: askedHuman, handed: handed, resolved: resolved, flags: flags, turns: c.turns.length };
+}
+function run(inputs) {
+  var cs; try { cs = JSON.parse(inputs[0]); } catch (e) { return { error: 'Input must be valid JSON: ' + e.message }; }
+  if (!Array.isArray(cs) || !cs.length || cs.some(function (c) { return !Array.isArray(c.turns); })) return { error: 'Expected an array of {id, turns:[{role, text}]}.' };
+  var r = cs.map(judge), res = r.filter(function (x) { return x.resolved; }).length, worse = r.filter(function (x) { return x.last < x.first; }).length, esc = r.filter(function (x) { return x.askedHuman && !x.handed; }).length;
+  return {
+    stats: [['conversations', r.length], ['look resolved', Math.round(res / r.length * 100) + '%'], ['mood got worse', worse], ['needed a human, did not get one', esc], ['with repeated answers', r.filter(function (x) { return x.repeats; }).length]],
+    table: { head: ['Conversation', 'Mood start', 'Mood end', 'Resolved', 'Turns'], rows: r.map(function (x) { return [x.id, x.first, x.last, x.resolved ? 'yes' : 'no', x.turns]; }) },
+    items: r.filter(function (x) { return x.flags.length; }).sort(function (a, b) { return b.flags.length - a.flags.length; }).map(function (x) { return { sev: x.flags.length >= 3 ? 'high' : 'medium', title: x.id, text: x.flags.join('\n') }; })
+  };
+}
+var SAMPLE_INPUTS = [JSON.stringify([
+  { id: 'c-101', turns: [{ role: 'customer', text: 'Hi, my order has not arrived.' }, { role: 'agent', text: 'I am sorry about that. Your parcel is out for delivery today.' }, { role: 'customer', text: 'Perfect, thanks so much!' }] },
+  { id: 'c-102', turns: [{ role: 'customer', text: 'I want a refund. This is the WORST service!!' }, { role: 'agent', text: 'I can help with that. Could you share your order number?' }, { role: 'customer', text: 'I already gave it. Again. Let me speak to a human.' }, { role: 'agent', text: 'I can help with that. Could you share your order number?' }, { role: 'customer', text: 'This is useless. Cancel everything.' }] },
+  { id: 'c-103', turns: [{ role: 'customer', text: 'Can I change my address?' }, { role: 'agent', text: 'Yes. Reply with the new address and I will update it.' }, { role: 'customer', text: 'ok' }] }
+], null, 1)];
+
+// CORE END
+
+var LABELS = ["Conversations (JSON)"];
+function el(id) { return document.getElementById(id); }
+var lastText = '';
+
+function readInputs() { return LABELS.map(function (_, i) { return el('in' + i).value; }); }
+
+function render() {
+  var out = el('out'); out.innerHTML = ''; el('err').textContent = '';
+  var ins = readInputs();
+  if (!ins.some(function (s) { return s.trim(); })) { out.textContent = 'Paste input or load the sample.'; lastText = ''; return; }
+  var r;
+  try { r = run(ins); } catch (e) { el('err').textContent = 'Could not read the input: ' + e.message; return; }
+  if (r.error) { el('err').textContent = r.error; return; }
+  var parts = [];
+  if (r.stats && r.stats.length) {
+    var s = document.createElement('div'); s.className = 'stats';
+    r.stats.forEach(function (x) { var d = document.createElement('div'); d.className = 'stat'; var b = document.createElement('b'); b.textContent = x[1]; var l = document.createElement('span'); l.textContent = x[0]; d.appendChild(b); d.appendChild(l); s.appendChild(d); parts.push(x[0] + ': ' + x[1]); });
+    out.appendChild(s);
+  }
+  if (r.table) {
+    var t = document.createElement('table'), h = document.createElement('tr');
+    r.table.head.forEach(function (x) { var th = document.createElement('th'); th.textContent = x; h.appendChild(th); });
+    t.appendChild(h);
+    r.table.rows.forEach(function (row) { var tr = document.createElement('tr'); row.forEach(function (c) { var td = document.createElement('td'); td.textContent = c; tr.appendChild(td); }); t.appendChild(tr); });
+    out.appendChild(t);
+  }
+  (r.items || []).forEach(function (it) {
+    var d = document.createElement('div'); d.className = 'item ' + (it.sev || ''); var a = document.createElement('div'); a.className = 't'; a.textContent = it.title; d.appendChild(a);
+    if (it.text) { var b = document.createElement('div'); b.className = 'd'; b.textContent = it.text; d.appendChild(b); }
+    out.appendChild(d); parts.push((it.title || '') + (it.text ? ': ' + it.text : ''));
+  });
+  if (r.pre) { var p = document.createElement('pre'); p.textContent = r.pre; out.appendChild(p); parts.push(r.pre); }
+  lastText = parts.join('\n');
+}
+
+(function init() {
+  var box = el('inputs');
+  LABELS.forEach(function (l, i) {
+    var lab = document.createElement('label'); lab.setAttribute('for', 'in' + i); lab.textContent = l;
+    var ta = document.createElement('textarea'); ta.id = 'in' + i; ta.spellcheck = false; ta.value = SAMPLE_INPUTS[i] || '';
+    ta.addEventListener('input', render);
+    box.appendChild(lab); box.appendChild(ta);
+  });
+  el('b-run').addEventListener('click', render);
+  el('b-sample').addEventListener('click', function () { LABELS.forEach(function (_, i) { el('in' + i).value = SAMPLE_INPUTS[i] || ''; }); render(); });
+  el('b-clear').addEventListener('click', function () { LABELS.forEach(function (_, i) { el('in' + i).value = ''; }); render(); });
+  el('b-copy').addEventListener('click', function () { if (lastText && navigator.clipboard) navigator.clipboard.writeText(lastText); });
+  render();
+})();
+</script>
+</body>
+</html>
